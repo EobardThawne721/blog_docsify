@@ -365,7 +365,9 @@ vi nginx.conf
 
 
 
-* `/`最低优先级
+
+
+* **`/`最低优先级**
 
   ```nginx
   eg:  
@@ -415,6 +417,46 @@ vi nginx.conf
 
         }
 ```
+
+
+
+
+
+### 5.3 proxy_pass路径替换规则（重点）
+
+* proxy_pass末尾加上`/`，会将请求的路径对应location匹配到前缀字符串替换成`/`，只将location后续的请求路径拼接
+* proxy_pass末尾不加`/`，会将请求的路径原封不动的拼接
+
+```nginx
+server_name: spsm.com
+
+# 情况A：location以/api前缀，proxy_pass 末尾带 /
+location /api {
+  proxy_pass http://127.0.0.1:8080/;
+}
+# 访问 http://spsm.com/apiuser → 转发 http://127.0.0.1:8080/user
+
+
+# 情况B：location以/api/前缀，proxy_pass 末尾带 /
+location /api/ {
+  proxy_pass http://127.0.0.1:8080/;
+}
+# 访问 http://spsm.com/api/user → 转发 http://127.0.0.1:8080/user
+
+
+# 情况C：location以/api前缀，proxy_pass 末尾不带 /
+location /api {
+  proxy_pass http://127.0.0.1:8080;
+}
+# 访问 http://spsm.com/api/user → 转发 http://127.0.0.1:8080/api/user
+# 访问 http://spsm.com/apiuser → 转发 http://127.0.0.1:8080/apiuser
+```
+
+
+
+
+
+
 
 
 
@@ -570,4 +612,85 @@ vi nginx.conf
 ![image-20211208101710252](./Nginx使用_images/image-20211208101710252.png) 
 
 ![image-20211208101535433](./Nginx使用_images/image-20211208101535433.png) 
+
+
+
+
+
+### 8.3 部署前端+反向代理后端（Linxu版本）
+
+> eg：surron部署前后端
+
+1. 将jar包上传linux并后台运行jar
+
+   ![image-20261230113637340](./Nginx使用_images/image-20261230113637340.png)
+
+2. 将前端打包文件上传到指定路径
+
+   ![image-20261230113602049](./Nginx使用_images/image-20261230113602049.png)
+
+3. 编写nginx配置文件，并重启
+
+```nginx
+server {
+    listen 80;
+
+    # 当用户访问 http://spsm.sur-ron.cn/xx 开头的路径都重定向到 https://spsm.sur-ron.cn/xx
+    server_name spsm.sur-ron.cn;
+
+    # HTTP强制跳转 HTTPS
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+
+    # 这里的路径同上面的server_name
+    server_name spsm.sur-ron.cn;
+
+    ssl_certificate /etc/nginx/ssl/sur-ron.cn.pem;
+    ssl_certificate_key /etc/nginx/ssl/sur-ron.cn.key;
+
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 10m;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+    ssl_prefer_server_ciphers on;
+
+    # 设置超时时间
+    proxy_connect_timeout 60s;
+    proxy_send_timeout 60s;
+    proxy_read_timeout 60s;
+    send_timeout 60s;
+
+    # 前端打包的文件解压根路径
+    root /home/admin/surron-project-schedule-management/web/dist;
+   
+    # 当访问  spsm.sur-ron.cn/api/xxx开头的任意路径时，反向代理到本地端口8088
+    location /api/ {
+         if ($request_method = OPTIONS) {
+                add_header 'Access-Control-Allow-Origin' $http_origin;
+                add_header 'Access-Control-Allow-Credentials' 'true';
+                add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS, PUT, DELETE';
+                add_header 'Access-Control-Allow-Headers' 'Access-Control-Allow-Origin,Content-Type, Authorization,platformcode,X-Requested-With,X-Zone';
+                return 204;  # 返回204状态码
+        }
+        proxy_pass http://localhost:8088;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+	add_header Access-Control-Allow-Origin *;
+    }
+
+     # SPA 单页路由兜底，默认由index.html接管，即当访问spsm.sur-ron.cn的任意路径时，优先找对应的文件，找不到文件时，才返回 index.html 交给前端路由处理
+    #  		解决的问题：前端采用组件化开发，页面内路由跳转可正常访问；但若刷新页面或直接访问该路由地址，由于Nginx缺少对应配置，会返回 404
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+}
+```
 
